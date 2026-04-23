@@ -183,3 +183,8 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
 )
+
+replace (
+	github.com/gabriel-vasile/mimetype => github.com/gabriel-vasile/mimetype v1.4.3
+	github.com/klauspost/compress => github.com/klauspost/compress v1.18.0
+)
