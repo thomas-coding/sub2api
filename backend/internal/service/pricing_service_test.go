@@ -109,8 +109,57 @@ func TestGetModelPricing_OpenAICompactAliasUsesStaticFallback(t *testing.T) {
 
 	got := svc.GetModelPricing("openai/gpt5.5")
 	require.NotNil(t, got)
-	require.InDelta(t, 2.5e-6, got.InputCostPerToken, 1e-12)
-	require.InDelta(t, 1.5e-5, got.OutputCostPerToken, 1e-12)
+	require.InDelta(t, 5e-6, got.InputCostPerToken, 1e-12)
+	require.InDelta(t, 3e-5, got.OutputCostPerToken, 1e-12)
+	require.InDelta(t, 5e-7, got.CacheReadInputTokenCost, 1e-12)
+}
+
+func TestParsePricingData_OverridesOpenAIOfficialGpt55AndGpt54Prices(t *testing.T) {
+	svc := &PricingService{}
+	pricingData, err := svc.parsePricingData([]byte(`{
+		"gpt-5.5": {
+			"input_cost_per_token": 0.1,
+			"cache_read_input_token_cost": 0.1,
+			"output_cost_per_token": 0.1,
+			"litellm_provider": "openai",
+			"mode": "chat"
+		},
+		"gpt-5.5-pro": {
+			"input_cost_per_token": 0.1,
+			"cache_read_input_token_cost": 0.1,
+			"output_cost_per_token": 0.1,
+			"litellm_provider": "openai",
+			"mode": "responses",
+			"supports_prompt_caching": true
+		},
+		"gpt-5.4-pro": {
+			"input_cost_per_token": 0.1,
+			"cache_read_input_token_cost": 0.1,
+			"output_cost_per_token": 0.1,
+			"litellm_provider": "openai",
+			"mode": "responses",
+			"supports_prompt_caching": true
+		}
+	}`))
+	require.NoError(t, err)
+
+	gpt55 := pricingData["gpt-5.5"]
+	require.InDelta(t, 5e-6, gpt55.InputCostPerToken, 1e-12)
+	require.InDelta(t, 5e-7, gpt55.CacheReadInputTokenCost, 1e-12)
+	require.InDelta(t, 30e-6, gpt55.OutputCostPerToken, 1e-12)
+	require.True(t, gpt55.SupportsPromptCaching)
+
+	gpt55Pro := pricingData["gpt-5.5-pro"]
+	require.InDelta(t, 30e-6, gpt55Pro.InputCostPerToken, 1e-12)
+	require.Zero(t, gpt55Pro.CacheReadInputTokenCost)
+	require.InDelta(t, 180e-6, gpt55Pro.OutputCostPerToken, 1e-12)
+	require.False(t, gpt55Pro.SupportsPromptCaching)
+
+	gpt54Pro := pricingData["gpt-5.4-pro"]
+	require.InDelta(t, 30e-6, gpt54Pro.InputCostPerToken, 1e-12)
+	require.Zero(t, gpt54Pro.CacheReadInputTokenCost)
+	require.InDelta(t, 180e-6, gpt54Pro.OutputCostPerToken, 1e-12)
+	require.False(t, gpt54Pro.SupportsPromptCaching)
 }
 
 func TestDefaultPricingIncludesCodexAutoReview(t *testing.T) {

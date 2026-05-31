@@ -24,6 +24,20 @@ import (
 var (
 	openAIModelDatePattern     = regexp.MustCompile(`-\d{8}$`)
 	openAIModelBasePattern     = regexp.MustCompile(`^(gpt-\d+(?:\.\d+)?)(?:-|$)`)
+	openAIGPT55FallbackPricing = &LiteLLMModelPricing{
+		InputCostPerToken:       5e-06, // $5 per MTok
+		OutputCostPerToken:      3e-05, // $30 per MTok
+		CacheReadInputTokenCost: 5e-07, // $0.50 per MTok
+		LiteLLMProvider:         "openai",
+		Mode:                    "chat",
+		SupportsPromptCaching:   true,
+	}
+	openAIGPT55ProFallbackPricing = &LiteLLMModelPricing{
+		InputCostPerToken:  3e-05,   // $30 per MTok
+		OutputCostPerToken: 1.8e-04, // $180 per MTok
+		LiteLLMProvider:    "openai",
+		Mode:               "responses",
+	}
 	openAIGPT54FallbackPricing = &LiteLLMModelPricing{
 		InputCostPerToken:               2.5e-06, // $2.5 per MTok
 		OutputCostPerToken:              1.5e-05, // $15 per MTok
@@ -50,6 +64,12 @@ var (
 		LiteLLMProvider:         "openai",
 		Mode:                    "chat",
 		SupportsPromptCaching:   true,
+	}
+	openAIGPT54ProFallbackPricing = &LiteLLMModelPricing{
+		InputCostPerToken:  3e-05,   // $30 per MTok
+		OutputCostPerToken: 1.8e-04, // $180 per MTok
+		LiteLLMProvider:    "openai",
+		Mode:               "responses",
 	}
 )
 
@@ -426,7 +446,44 @@ func (s *PricingService) parsePricingData(body []byte) (map[string]*LiteLLMModel
 		return nil, fmt.Errorf("no valid pricing entries found")
 	}
 
+	applyOpenAIOfficialPricingOverrides(result)
+
 	return result, nil
+}
+
+func applyOpenAIOfficialPricingOverrides(pricing map[string]*LiteLLMModelPricing) {
+	type officialPricing struct {
+		input     float64
+		cacheRead float64
+		output    float64
+		cacheable bool
+		mode      string
+	}
+
+	official := map[string]officialPricing{
+		"gpt-5.5":      {input: 5e-6, cacheRead: 5e-7, output: 30e-6, cacheable: true, mode: "chat"},
+		"gpt-5.5-pro":  {input: 30e-6, output: 180e-6, mode: "responses"},
+		"gpt-5.4":      {input: 2.5e-6, cacheRead: 0.25e-6, output: 15e-6, cacheable: true, mode: "chat"},
+		"gpt-5.4-mini": {input: 0.75e-6, cacheRead: 0.075e-6, output: 4.5e-6, cacheable: true, mode: "chat"},
+		"gpt-5.4-nano": {input: 0.20e-6, cacheRead: 0.02e-6, output: 1.25e-6, cacheable: true, mode: "chat"},
+		"gpt-5.4-pro":  {input: 30e-6, output: 180e-6, mode: "responses"},
+	}
+
+	for model, value := range official {
+		entry, ok := pricing[model]
+		if !ok || entry == nil {
+			entry = &LiteLLMModelPricing{LiteLLMProvider: "openai"}
+			pricing[model] = entry
+		}
+		if entry.LiteLLMProvider == "" {
+			entry.LiteLLMProvider = "openai"
+		}
+		entry.Mode = value.mode
+		entry.InputCostPerToken = value.input
+		entry.CacheReadInputTokenCost = value.cacheRead
+		entry.OutputCostPerToken = value.output
+		entry.SupportsPromptCaching = value.cacheable
+	}
 }
 
 // loadPricingData 从本地文件加载价格数据
@@ -798,11 +855,22 @@ func (s *PricingService) matchOpenAIModel(model string) *LiteLLMModelPricing {
 		}
 	}
 
-	// GPT-5.5 回退到 GPT-5.4 定价
+	if strings.HasPrefix(model, "gpt-5.5-pro") {
+		logger.With(zap.String("component", "service.pricing")).
+			Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.5-pro(static)"))
+		return openAIGPT55ProFallbackPricing
+	}
+
 	if strings.HasPrefix(model, "gpt-5.5") {
 		logger.With(zap.String("component", "service.pricing")).
-			Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.4(static)"))
-		return openAIGPT54FallbackPricing
+			Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.5(static)"))
+		return openAIGPT55FallbackPricing
+	}
+
+	if strings.HasPrefix(model, "gpt-5.4-pro") {
+		logger.With(zap.String("component", "service.pricing")).
+			Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.4-pro(static)"))
+		return openAIGPT54ProFallbackPricing
 	}
 
 	if strings.HasPrefix(model, "gpt-5.4-mini") {
